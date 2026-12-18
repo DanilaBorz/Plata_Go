@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"os"
-	"strconv"
 	"time"
 )
 
 type Config struct {
 	HTTP     HTTP
 	Database Database
+	Provider Provider
+	Worker   Worker
 }
 
 type HTTP struct {
@@ -23,41 +23,79 @@ type HTTP struct {
 	ShutdownTimeout time.Duration
 }
 
-type Database struct{ URL string }
+type Database struct {
+	URL string
+}
+
+type Provider struct {
+	BaseURL string
+	Timeout time.Duration
+}
+
+type Worker struct {
+	Count          int
+	PollInterval   time.Duration
+	LeaseDuration  time.Duration
+	MaxAttempts    int
+	RetryBaseDelay time.Duration
+	RetryMaxDelay  time.Duration
+}
 
 func Load() (*Config, error) {
-	port, err := portEnv("HTTP_PORT")
+	httpConfig, err := loadHTTP()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("HTTP config: %w", err)
 	}
-	readTimeout, err := durationEnv("HTTP_READ_TIMEOUT")
+	databaseConfig, err := loadDatabase()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("database config: %w", err)
 	}
-	writeTimeout, err := durationEnv("HTTP_WRITE_TIMEOUT")
+	providerConfig, err := loadProvider()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("provider config: %w", err)
 	}
-	idleTimeout, err := durationEnv("HTTP_IDLE_TIMEOUT")
+	workerConfig, err := loadWorker()
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("worker config: %w", err)
 	}
-	shutdownTimeout, err := durationEnv("SHUTDOWN_TIMEOUT")
-	if err != nil {
-		return nil, err
+	if workerConfig.LeaseDuration <= providerConfig.Timeout {
+		return nil, fmt.Errorf(
+			"worker config: WORKER_LEASE_DURATION must exceed QUOTE_PROVIDER_TIMEOUT",
+		)
 	}
 
-	database, err := loadDatabase()
-	if err != nil {
-		return nil, err
+	return &Config{
+		HTTP:     httpConfig,
+		Database: databaseConfig,
+		Provider: providerConfig,
+		Worker:   workerConfig,
+	}, nil
+}
+
+func loadHTTP() (HTTP, error) {
+	var (
+		cfg HTTP
+		err error
+	)
+
+	if cfg.Port, err = portEnv("HTTP_PORT"); err != nil {
+		return HTTP{}, err
 	}
-	return &Config{HTTP: HTTP{
-		Port:            port,
-		ReadTimeout:     readTimeout,
-		WriteTimeout:    writeTimeout,
-		IdleTimeout:     idleTimeout,
-		ShutdownTimeout: shutdownTimeout,
-	}, Database: database}, nil
+
+	if cfg.ReadTimeout, err = durationEnv("HTTP_READ_TIMEOUT"); err != nil {
+		return HTTP{}, err
+	}
+	if cfg.WriteTimeout, err = durationEnv("HTTP_WRITE_TIMEOUT"); err != nil {
+		return HTTP{}, err
+	}
+	if cfg.IdleTimeout, err = durationEnv("HTTP_IDLE_TIMEOUT"); err != nil {
+		return HTTP{}, err
+	}
+	if cfg.ShutdownTimeout, err = durationEnv("SHUTDOWN_TIMEOUT"); err != nil {
+		return HTTP{}, err
+	}
+
+	return cfg, nil
 }
 
 func loadDatabase() (Database, error) {
@@ -86,41 +124,74 @@ func loadDatabase() (Database, error) {
 		return Database{}, err
 	}
 
-	databaseURL := url.URL{Scheme: "postgres", User: url.UserPassword(user, password), Host: net.JoinHostPort(host, port), Path: databaseName}
+	databaseURL := url.URL{
+		Scheme: "postgres",
+		User:   url.UserPassword(user, password),
+		Host:   net.JoinHostPort(host, port),
+		Path:   databaseName,
+	}
 	query := databaseURL.Query()
 	query.Set("sslmode", sslMode)
 	databaseURL.RawQuery = query.Encode()
+
 	return Database{URL: databaseURL.String()}, nil
 }
 
-func stringEnv(name string) (string, error) {
-	value := os.Getenv(name)
-	if value == "" {
-		return "", fmt.Errorf("%s is required", name)
+func loadProvider() (Provider, error) {
+	var (
+		cfg Provider
+		err error
+	)
+
+	if cfg.BaseURL, err = stringEnv("QUOTE_PROVIDER_BASE_URL"); err != nil {
+		return Provider{}, err
 	}
-	return value, nil
+
+	providerURL, err := url.Parse(cfg.BaseURL)
+	if err != nil || providerURL.Host == "" || (providerURL.Scheme != "http" && providerURL.Scheme != "https") {
+		return Provider{}, fmt.Errorf("QUOTE_PROVIDER_BASE_URL must be an absolute HTTP(S) URL")
+	}
+	if cfg.Timeout, err = durationEnv("QUOTE_PROVIDER_TIMEOUT"); err != nil {
+		return Provider{}, err
+	}
+
+	return cfg, nil
 }
 
-func portEnv(name string) (string, error) {
-	value, err := stringEnv(name)
-	if err != nil {
-		return "", err
-	}
-	parsed, err := strconv.Atoi(value)
-	if err != nil || parsed <= 0 || parsed > 65535 {
-		return "", fmt.Errorf("%s must be between 1 and 65535", name)
-	}
-	return strconv.Itoa(parsed), nil
-}
+func loadWorker() (Worker, error) {
+	var (
+		cfg Worker
+		err error
+	)
 
-func durationEnv(name string) (time.Duration, error) {
-	value, err := stringEnv(name)
-	if err != nil {
-		return 0, err
+	if cfg.Count, err = intEnv("WORKER_COUNT"); err != nil {
+		return Worker{}, err
 	}
-	parsed, err := time.ParseDuration(value)
-	if err != nil || parsed <= 0 {
-		return 0, fmt.Errorf("%s must be a positive duration", name)
+	if cfg.PollInterval, err = durationEnv("WORKER_POLL_INTERVAL"); err != nil {
+		return Worker{}, err
 	}
-	return parsed, nil
+	if cfg.LeaseDuration, err = durationEnv("WORKER_LEASE_DURATION"); err != nil {
+		return Worker{}, err
+	}
+	if cfg.MaxAttempts, err = intEnv("WORKER_MAX_ATTEMPTS"); err != nil {
+		return Worker{}, err
+	}
+	if cfg.RetryBaseDelay, err = durationEnv("WORKER_RETRY_BASE_DELAY"); err != nil {
+		return Worker{}, err
+	}
+	if cfg.RetryMaxDelay, err = durationEnv("WORKER_RETRY_MAX_DELAY"); err != nil {
+		return Worker{}, err
+	}
+
+	if cfg.Count <= 0 {
+		return Worker{}, fmt.Errorf("WORKER_COUNT must be positive")
+	}
+	if cfg.MaxAttempts <= 0 {
+		return Worker{}, fmt.Errorf("WORKER_MAX_ATTEMPTS must be positive")
+	}
+	if cfg.RetryMaxDelay < cfg.RetryBaseDelay {
+		return Worker{}, fmt.Errorf("WORKER_RETRY_MAX_DELAY must not be less than WORKER_RETRY_BASE_DELAY")
+	}
+
+	return cfg, nil
 }
