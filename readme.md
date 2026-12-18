@@ -1,66 +1,68 @@
 # Plata Currency Quotes
 
-HTTP-сервис асинхронного обновления валютных котировок на Go и `chi`.
+Асинхронный HTTP-сервис на Go для обновления валютных котировок. Клиент создаёт задачу, сервис сразу отвечает её идентификатором, а фоновый worker получает курс и сохраняет результат в PostgreSQL.
 
-Клиент создает задание на обновление котировки, сервис кладет его в устойчивую очередь в PostgreSQL, worker получает актуальный курс во внешнем API и сохраняет результат. Повторные запросы защищаются обязательным `Idempotency-Key`.
+Поддерживаемые валюты: `USD`, `EUR`, `MXN`. Источник цен — [Frankfurter API v2](https://frankfurter.dev/).
 
-Поддерживаемые валюты: `USD`, `EUR`, `MXN`.
-Источник данных: [Frankfurter API v2](https://frankfurter.dev/).
+## Оглавление
+
+- [Как это работает](#как-это-работает)
+- [Быстрый старт](#быстрый-старт)
+- [Попробовать API](#попробовать-api)
+- [Контракт API](#контракт-api)
+- [Детали реализации](#детали-реализации)
+- [Конфигурация](#конфигурация)
+- [Команды разработки](#команды-разработки)
+- [Структура проекта](#структура-проекта)
+
+## Как это работает
+
+```text
+Клиент ──POST──► HTTP API ──► PostgreSQL queue ──► background worker ──► Frankfurter API
+                    │               │                    │
+                    └── 202 + id ◄─┴── статус/цена ──────┘
+```
+
+1. Клиент отправляет валютную пару и `Idempotency-Key`.
+2. API сохраняет задачу со статусом `queued` и немедленно отвечает `202 Accepted`.
+3. Один из workers атомарно забирает задачу, получает цену во внешнем API и сохраняет результат.
+4. Клиент читает статус по `update_id` либо получает последнюю успешную цену для пары.
+
+Статусы задачи: `queued` → `processing` → `succeeded` или `failed`.
 
 ## Быстрый старт
 
-Проект использует `.env` файл для конфигурации. Файл `.env.example` предоставлен в качестве примера. Убедитесь, что у вас есть файл `.env` с необходимыми переменными.
+Требуются Docker Compose, Go 1.26+ и Goose CLI.
 
 ```bash
 cp .env.example .env
-```
-
-Если Goose CLI еще не установлен, установите его перед запуском:
-
-```bash
-go install github.com/pressly/goose/v3/cmd/goose@v3.26.0
-```
-
-### Запуск окружения и приложения
-
-```bash
+go install github.com/pressly/goose/v3/cmd/goose@v3.30.2
 make up
 ```
 
-`make up` поднимает PostgreSQL, применяет миграции через Goose и запускает приложение.
-Makefile сам подтянет `GOOSE_DRIVER`, `GOOSE_DBSTRING` и `GOOSE_MIGRATION_DIR` из `.env`.
-
-Проверить, что сервис отвечает:
+`make up` поднимает PostgreSQL, применяет миграции и запускает сервис. После старта проверьте его:
 
 ```bash
 curl http://localhost:8080/ping
+# {"message":"pong"}
 ```
 
-## Тестирование
+Если порт PostgreSQL `5432` занят локальной БД, либо остановите её, либо поменяйте `POSTGRES_PORT` и `GOOSE_DBSTRING` в `.env` на свободный порт.
 
-#### `make test-unit` - Запускает unit-тесты.
+## Попробовать API
 
-#### `make test-integ` - Запускает интеграционные тесты репозитория.
+Во всех командах ниже предполагается запущенный сервис на `http://localhost:8080`.
 
-#### `make test` - Запускает unit и integration тесты.
+### Проверить готовность
 
-#### `make cover` - Создает отчет о покрытии по unit и integration тестам.
+```bash
+curl -i http://localhost:8080/ping
+curl -I http://localhost:8080/healthcheck
+```
 
-#### `make cover-html` - Открывает HTML-отчет о покрытии.
+Первый запрос вернёт JSON с `pong`, второй — `204 No Content`.
 
-#### `make lint` - Запускает `golangci-lint`.
-
-## API
-
-| Метод | Путь | Назначение |
-|---|---|---|
-| `POST` | `/v1/quote-updates` | Создать фоновое обновление котировки |
-| `GET` | `/v1/quote-updates/{update_id}` | Получить статус и результат обновления |
-| `GET` | `/v1/quotes/latest?pair=EUR/MXN` | Получить последнюю успешную котировку |
-| `GET` | `/ping` | Проверить простой ping |
-| `HEAD` | `/healthcheck` | Проверить, что сервис жив |
-
-Создать обновление:
+### Запросить обновление EUR/MXN
 
 ```bash
 curl -i \
@@ -70,82 +72,154 @@ curl -i \
   -d '{"pair":"EUR/MXN"}'
 ```
 
-Получить результат:
+Ожидаемый ответ — `202 Accepted`. Скопируйте поле `update_id` из тела ответа:
+
+```json
+{
+  "update_id": "7e0f3931-9319-4c95-9ae8-029bf498264b",
+  "pair": "EUR/MXN",
+  "status": "queued",
+  "created_at": "2026-12-18T12:00:00Z",
+  "updated_at": "2026-12-18T12:00:00Z"
+}
+```
+
+### Узнать результат задачи
+
+Подставьте полученный идентификатор вместо `<update_id>`. Сразу после создания статус может быть `queued` или `processing`; после успешной обработки появится `price` и статус `succeeded`.
 
 ```bash
 curl http://localhost:8080/v1/quote-updates/<update_id>
 ```
 
-Получить последнюю котировку:
+### Получить последнюю цену
 
 ```bash
 curl 'http://localhost:8080/v1/quotes/latest?pair=EUR/MXN'
 ```
 
-Поле `updated_at` в ответах с котировкой означает время, когда наш сервис сохранил последнее успешное обновление цены.
+Пример успешного ответа:
 
-OpenAPI-спецификация лежит в `api/openapi.yaml`.
+```json
+{
+  "pair": "EUR/MXN",
+  "price": 21.8472,
+  "updated_at": "2026-12-18T12:00:04Z",
+  "update_id": "7e0f3931-9319-4c95-9ae8-029bf498264b"
+}
+```
 
-## Команды
+### Проверить идемпотентность
+
+Повторите запрос создания с тем же ключом и той же парой. Сервис вернёт исходную задачу, а в заголовках появится `Idempotency-Replayed: true`.
 
 ```bash
-make up               # поднять PostgreSQL, применить миграции и запустить приложение
-make down             # остановить Docker Compose
-make fmt              # отформатировать код
-make lint             # запустить golangci-lint
-make test-unit        # unit-тесты
-make test-integ       # интеграционные тесты
-make test             # все тесты
-make cover            # отчет о покрытии по unit и integration тестам
-make cover-html       # HTML-отчет о покрытии
-make build            # собрать бинарник
+curl -i \
+  -X POST http://localhost:8080/v1/quote-updates \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: demo-eur-mxn-1' \
+  -d '{"pair":"EUR/MXN"}'
 ```
 
-## Конфигурация
+Если использовать этот же ключ для другой пары, API ответит `409 Conflict`:
 
-Все основные переменные перечислены в `.env.example`.
-
-Для локального запуска с хоста в `.env.example` указан `POSTGRES_HOST=localhost`. Docker Compose для контейнера приложения переопределяет `POSTGRES_HOST=postgres`, чтобы приложение внутри Docker-сети подключалось к контейнеру PostgreSQL. Сам `.env` исключен из Git и Docker build context. В production значения должны приходить из среды деплоя или системы управления секретами.
-
-Ключевые переменные:
-
-| Переменная | Описание |
-|---|---|
-| `POSTGRES_HOST` | хост PostgreSQL для приложения |
-| `POSTGRES_PORT` | порт PostgreSQL |
-| `POSTGRES_USER` | пользователь PostgreSQL |
-| `POSTGRES_PASSWORD` | пароль PostgreSQL |
-| `POSTGRES_DB` | база PostgreSQL |
-| `POSTGRES_SSLMODE` | режим SSL для PostgreSQL |
-| `HTTP_PORT` | порт HTTP-сервера |
-| `QUOTE_PROVIDER_BASE_URL` | URL внешнего API котировок |
-| `WORKER_COUNT` | число фоновых workers |
-| `WORKER_MAX_ATTEMPTS` | максимальное число попыток обработки задания |
-| `SHUTDOWN_TIMEOUT` | timeout graceful shutdown |
-
-## Структура
-
-```text
-cmd/quotes                    точка входа и сборка зависимостей
-internal/config               конфигурация
-internal/domain               доменные модели и ошибки
-internal/service/quote        сценарии работы с котировками
-internal/handler              HTTP handlers
-internal/repository/quote     PostgreSQL repository и очередь заданий
-internal/gateway/frankfurter  клиент внешнего API
-internal/worker/quote         фоновая обработка заданий
-internal/router               chi router и middleware
-internal/server               HTTP server
-internal/app                  lifecycle приложения
-pkg/db                        подключение к PostgreSQL
-pkg/observability             logger и logging middleware
-pkg/testdb                    PostgreSQL testcontainer для интеграционных тестов
-migrations                    Goose-миграции
-api                           OpenAPI-контракт
+```bash
+curl -i \
+  -X POST http://localhost:8080/v1/quote-updates \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: demo-eur-mxn-1' \
+  -d '{"pair":"USD/MXN"}'
 ```
+
+## Контракт API
+
+| Метод | Путь | Ответ | Назначение |
+| --- | --- | --- | --- |
+| `POST` | `/v1/quote-updates` | `202` | Поставить обновление котировки в очередь. |
+| `GET` | `/v1/quote-updates/{update_id}` | `200` | Получить состояние и результат конкретной задачи. |
+| `GET` | `/v1/quotes/latest?pair=EUR/MXN` | `200` | Получить последнюю успешную цену пары. |
+| `GET` | `/ping` | `200` | Быстро проверить доступность HTTP-сервера. |
+| `HEAD` | `/healthcheck` | `204` | Проверить, что процесс сервиса запущен. |
+
+`POST /v1/quote-updates` требует заголовок `Idempotency-Key`: непустую ASCII-строку длиной до 128 символов. Некорректные данные возвращают `400`, слишком большое тело — `413`, задача или цена не найдены — `404`.
+
+Полная спецификация OpenAPI 3.1 находится в [api/openapi.yaml](api/openapi.yaml).
 
 ## Детали реализации
 
-Очередь заданий хранится в PostgreSQL. Workers забирают задания через `FOR UPDATE SKIP LOCKED`, используют lease и retry, поэтому задания не теряются при падении процесса.
+### Устойчивая очередь в PostgreSQL
 
-Идемпотентность реализована через обязательный заголовок `Idempotency-Key` и уникальное ограничение в базе. Повтор того же запроса возвращает исходный `update_id`, а попытка использовать тот же ключ для другой валютной пары возвращает `409 Conflict`.
+Задачи хранятся в таблице `quote_updates`, а не в памяти процесса. Это означает, что перезапуск приложения не теряет уже принятые обновления.
+
+- Worker выбирает только готовую задачу через `FOR UPDATE SKIP LOCKED`, поэтому несколько workers не возьмут одну запись одновременно.
+- При захвате задаче выдаются `lease_token` и `lease_until`; запись переводится в `processing` и увеличивает `attempts`.
+- Если процесс завершился во время запроса к провайдеру, lease истекает, и другой worker может безопасно забрать задачу повторно.
+- Успех сохраняет `price` и статус `succeeded`. Ошибка планирует повтор с экспоненциальной задержкой до `WORKER_MAX_ATTEMPTS`; затем задача получает статус `failed`.
+- Изменение состояния проверяет `lease_token`, поэтому устаревший worker не может перезаписать более новый результат.
+
+### Идемпотентность
+
+На `idempotency_key` есть уникальное ограничение БД. Повтор той же пары с тем же ключом возвращает первоначальный `update_id`; повтор ключа с другой парой возвращает `409 Conflict`. Это безопасно для клиентских ретраев при сетевых сбоях.
+
+### Слои приложения
+
+- HTTP handlers валидируют транспортные данные и формируют JSON-ответы.
+- Service layer валидирует доменные сущности и запускает сценарии работы с котировками.
+- Repository инкапсулирует PostgreSQL и очередь.
+- Gateway получает цены из Frankfurter API.
+- Workers запускаются вместе с приложением и корректно останавливаются при `SIGINT`/`SIGTERM`.
+
+## Конфигурация
+
+Скопируйте `.env.example` в `.env`; сам `.env` исключён из Git и Docker build context. Для контейнера приложения Compose переопределяет `POSTGRES_HOST=postgres`, а для Goose с хоста в `.env` используется `localhost`.
+
+| Переменная | Описание |
+| --- | --- |
+| `POSTGRES_HOST`, `POSTGRES_PORT` | Адрес PostgreSQL. |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Учётные данные и имя базы. |
+| `GOOSE_DBSTRING` | Строка подключения для миграций. |
+| `HTTP_PORT` | Порт HTTP-сервиса. |
+| `QUOTE_PROVIDER_BASE_URL` | Адрес внешнего API котировок. |
+| `WORKER_COUNT` | Число параллельных workers. |
+| `WORKER_LEASE_DURATION` | Как долго worker владеет задачей. |
+| `WORKER_MAX_ATTEMPTS` | Максимальное число попыток обновления. |
+| `WORKER_RETRY_BASE_DELAY`, `WORKER_RETRY_MAX_DELAY` | Границы экспоненциальной задержки retry. |
+| `SHUTDOWN_TIMEOUT` | Лимит graceful shutdown. |
+
+## Команды разработки
+
+```bash
+make up            # PostgreSQL, миграции и приложение
+make down          # остановить Docker Compose
+make down-vol      # остановить Compose и удалить volume БД
+make fmt           # отформатировать Go-код
+make lint          # запустить golangci-lint
+make test-unit     # unit-тесты с race detector
+make test-integ    # integration-тесты PostgreSQL repository
+make test          # все тесты
+make cover         # текстовый отчёт покрытия
+make cover-html    # открыть HTML-отчёт покрытия
+make cover-clean   # удалить coverage.out
+make build         # собрать bin/quotes
+```
+
+## Структура проекта
+
+```text
+cmd/quotes                    точка входа и сборка зависимостей
+internal/config               загрузка и валидация конфигурации
+internal/domain               валютные пары, статусы и доменные ошибки
+internal/service/quote        use cases и обработка очереди
+internal/handler              HTTP handlers, DTO и JSON-ответы
+internal/repository/quote     PostgreSQL repository и durable queue
+internal/gateway/frankfurter  HTTP-клиент провайдера цен
+internal/worker/quote         lifecycle фоновых workers
+internal/router               chi routes и middleware
+internal/server               настройка HTTP server
+internal/app                  lifecycle и graceful shutdown
+pkg/db                        подключение и retry PostgreSQL
+pkg/observability             structured logging middleware
+pkg/testdb                    PostgreSQL Testcontainers для integration-тестов
+migrations                    Goose-миграции
+api                           OpenAPI 3.1-контракт
+```
