@@ -3,13 +3,16 @@ package config
 
 import (
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"strconv"
 	"time"
 )
 
 type Config struct {
-	HTTP HTTP
+	HTTP     HTTP
+	Database Database
 }
 
 type HTTP struct {
@@ -19,6 +22,8 @@ type HTTP struct {
 	IdleTimeout     time.Duration
 	ShutdownTimeout time.Duration
 }
+
+type Database struct{ URL string }
 
 func Load() (*Config, error) {
 	port, err := portEnv("HTTP_PORT")
@@ -42,13 +47,50 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	database, err := loadDatabase()
+	if err != nil {
+		return nil, err
+	}
 	return &Config{HTTP: HTTP{
 		Port:            port,
 		ReadTimeout:     readTimeout,
 		WriteTimeout:    writeTimeout,
 		IdleTimeout:     idleTimeout,
 		ShutdownTimeout: shutdownTimeout,
-	}}, nil
+	}, Database: database}, nil
+}
+
+func loadDatabase() (Database, error) {
+	host, err := stringEnv("POSTGRES_HOST")
+	if err != nil {
+		return Database{}, err
+	}
+	port, err := portEnv("POSTGRES_PORT")
+	if err != nil {
+		return Database{}, err
+	}
+	user, err := stringEnv("POSTGRES_USER")
+	if err != nil {
+		return Database{}, err
+	}
+	password, err := stringEnv("POSTGRES_PASSWORD")
+	if err != nil {
+		return Database{}, err
+	}
+	databaseName, err := stringEnv("POSTGRES_DB")
+	if err != nil {
+		return Database{}, err
+	}
+	sslMode, err := stringEnv("POSTGRES_SSLMODE")
+	if err != nil {
+		return Database{}, err
+	}
+
+	databaseURL := url.URL{Scheme: "postgres", User: url.UserPassword(user, password), Host: net.JoinHostPort(host, port), Path: databaseName}
+	query := databaseURL.Query()
+	query.Set("sslmode", sslMode)
+	databaseURL.RawQuery = query.Encode()
+	return Database{URL: databaseURL.String()}, nil
 }
 
 func stringEnv(name string) (string, error) {
