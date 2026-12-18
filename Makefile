@@ -3,7 +3,7 @@ include .env
 export $(shell sed 's/=.*//' .env)
 endif
 
-.PHONY: fmt lint test test-unit test-integ cover cover-html build up down
+.PHONY: fmt lint test test-unit test-integ cover cover-html cover-clean build up down
 
 COVER_PROFILE ?= coverage.out
 
@@ -27,6 +27,9 @@ cover:
 
 cover-html: cover
 	go tool cover -html=$(COVER_PROFILE)
+
+cover-clean:
+	rm -f $(COVER_PROFILE)
 
 build:
 	mkdir -p bin
