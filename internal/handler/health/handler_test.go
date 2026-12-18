@@ -7,12 +7,13 @@ import (
 	"testing"
 
 	"github.com/DanilaBorz/Plata_Go/internal/handler/health"
+	"github.com/DanilaBorz/Plata_Go/pkg/observability/logger"
 )
 
 func TestHandlerPing(t *testing.T) {
 	t.Parallel()
 
-	handler := health.NewHandler()
+	handler := health.NewHandler(logger.NewNoop())
 	request := httptest.NewRequest(http.MethodGet, "/ping", nil)
 	response := httptest.NewRecorder()
 
@@ -28,5 +29,16 @@ func TestHandlerPing(t *testing.T) {
 	}
 	if body["message"] != "pong" {
 		t.Fatalf("message = %q, want pong", body["message"])
+	}
+}
+
+func TestHandlerHealthCheck(t *testing.T) {
+	t.Parallel()
+
+	handler := health.NewHandler(logger.NewNoop())
+	response := httptest.NewRecorder()
+	handler.HealthCheck(response, httptest.NewRequest(http.MethodHead, "/healthcheck", nil))
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("status = %d, want %d", response.Code, http.StatusNoContent)
 	}
 }

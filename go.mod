@@ -3,6 +3,7 @@ module github.com/DanilaBorz/Plata_Go
 go 1.25.3
 
 require (
+	github.com/go-chi/chi/v5 v5.3.2
 	github.com/google/uuid v1.6.0
 	github.com/stretchr/testify v1.11.1
 )

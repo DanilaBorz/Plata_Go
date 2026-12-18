@@ -1,23 +1,23 @@
-// Package health implements service health check handlers.
+// Package health contains the service health check handler.
 package health
 
 import (
-	"encoding/json"
 	"net/http"
+
+	utils "github.com/DanilaBorz/Plata_Go/internal/handler"
+	"github.com/DanilaBorz/Plata_Go/pkg/observability/logger"
 )
 
-// Handler serves lightweight service health endpoints.
-type Handler struct{}
+type Handler struct{ log logger.Logger }
 
-// NewHandler creates a health check handler.
-func NewHandler() *Handler {
-	return &Handler{}
+func NewHandler(log logger.Logger) *Handler { return &Handler{log: log} }
+
+func (h *Handler) Ping(w http.ResponseWriter, _ *http.Request) {
+	if err := utils.WriteJSON(w, http.StatusOK, map[string]string{"message": "pong"}); err != nil {
+		h.log.Error("failed to write response", "error", err)
+	}
 }
 
-// Ping confirms that the HTTP server is responding.
-func (h *Handler) Ping(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(map[string]string{"message": "pong"}); err != nil {
-		http.Error(w, "failed to write response", http.StatusInternalServerError)
-	}
+func (h *Handler) HealthCheck(w http.ResponseWriter, _ *http.Request) {
+	w.WriteHeader(http.StatusNoContent)
 }
