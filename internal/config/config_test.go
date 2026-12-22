@@ -18,8 +18,8 @@ func TestLoad(t *testing.T) {
 	assert.Equal(t, "8080", cfg.HTTP.Port)
 	assert.Equal(t, 2*time.Second, cfg.HTTP.ReadTimeout)
 	assert.Equal(t, "postgres://quotes:quotes@localhost:5432/testdb?sslmode=disable", cfg.Database.URL)
-	assert.Equal(t, "https://api.frankfurter.dev/v2", cfg.Provider.BaseURL)
-	assert.Equal(t, time.Second, cfg.Provider.Timeout)
+	assert.Equal(t, "https://open.er-api.com/v6", cfg.Exchange.BaseURL)
+	assert.Equal(t, time.Second, cfg.Exchange.Timeout)
 	assert.Equal(t, 2, cfg.Worker.Count)
 	assert.Equal(t, 3, cfg.Worker.MaxAttempts)
 }
@@ -56,7 +56,7 @@ func TestLoadErrors(t *testing.T) {
 		{
 			name: "invalid provider URL",
 			change: func(t *testing.T) {
-				t.Setenv("QUOTE_PROVIDER_BASE_URL", "localhost:8080")
+				t.Setenv("EXCHANGE_API_BASE_URL", "localhost:8080")
 			},
 		},
 		{
@@ -75,7 +75,7 @@ func TestLoadErrors(t *testing.T) {
 		{
 			name: "lease duration not greater than provider timeout",
 			change: func(t *testing.T) {
-				t.Setenv("QUOTE_PROVIDER_TIMEOUT", "5s")
+				t.Setenv("EXCHANGE_API_TIMEOUT", "5s")
 				t.Setenv("WORKER_LEASE_DURATION", "5s")
 			},
 		},
@@ -106,8 +106,8 @@ func setValidEnv(t *testing.T) {
 	t.Setenv("POSTGRES_PASSWORD", "quotes")
 	t.Setenv("POSTGRES_DB", "testdb")
 	t.Setenv("POSTGRES_SSLMODE", "disable")
-	t.Setenv("QUOTE_PROVIDER_BASE_URL", "https://api.frankfurter.dev/v2")
-	t.Setenv("QUOTE_PROVIDER_TIMEOUT", "1s")
+	t.Setenv("EXCHANGE_API_BASE_URL", "https://open.er-api.com/v6")
+	t.Setenv("EXCHANGE_API_TIMEOUT", "1s")
 	t.Setenv("WORKER_COUNT", "2")
 	t.Setenv("WORKER_POLL_INTERVAL", "500ms")
 	t.Setenv("WORKER_LEASE_DURATION", "10s")

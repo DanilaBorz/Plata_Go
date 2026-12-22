@@ -11,7 +11,7 @@ import (
 type Config struct {
 	HTTP     HTTP
 	Database Database
-	Provider Provider
+	Exchange Exchange
 	Worker   Worker
 }
 
@@ -27,7 +27,7 @@ type Database struct {
 	URL string
 }
 
-type Provider struct {
+type Exchange struct {
 	BaseURL string
 	Timeout time.Duration
 }
@@ -50,24 +50,24 @@ func Load() (*Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("database config: %w", err)
 	}
-	providerConfig, err := loadProvider()
+	exchangeConfig, err := loadExchange()
 	if err != nil {
-		return nil, fmt.Errorf("provider config: %w", err)
+		return nil, fmt.Errorf("exchange config: %w", err)
 	}
 	workerConfig, err := loadWorker()
 	if err != nil {
 		return nil, fmt.Errorf("worker config: %w", err)
 	}
-	if workerConfig.LeaseDuration <= providerConfig.Timeout {
+	if workerConfig.LeaseDuration <= exchangeConfig.Timeout {
 		return nil, fmt.Errorf(
-			"worker config: WORKER_LEASE_DURATION must exceed QUOTE_PROVIDER_TIMEOUT",
+			"worker config: WORKER_LEASE_DURATION must exceed EXCHANGE_API_TIMEOUT",
 		)
 	}
 
 	return &Config{
 		HTTP:     httpConfig,
 		Database: databaseConfig,
-		Provider: providerConfig,
+		Exchange: exchangeConfig,
 		Worker:   workerConfig,
 	}, nil
 }
@@ -137,22 +137,22 @@ func loadDatabase() (Database, error) {
 	return Database{URL: databaseURL.String()}, nil
 }
 
-func loadProvider() (Provider, error) {
+func loadExchange() (Exchange, error) {
 	var (
-		cfg Provider
+		cfg Exchange
 		err error
 	)
 
-	if cfg.BaseURL, err = stringEnv("QUOTE_PROVIDER_BASE_URL"); err != nil {
-		return Provider{}, err
+	if cfg.BaseURL, err = stringEnv("EXCHANGE_API_BASE_URL"); err != nil {
+		return Exchange{}, err
 	}
 
-	providerURL, err := url.Parse(cfg.BaseURL)
-	if err != nil || providerURL.Host == "" || (providerURL.Scheme != "http" && providerURL.Scheme != "https") {
-		return Provider{}, fmt.Errorf("QUOTE_PROVIDER_BASE_URL must be an absolute HTTP(S) URL")
+	exchangeURL, err := url.Parse(cfg.BaseURL)
+	if err != nil || exchangeURL.Host == "" || (exchangeURL.Scheme != "http" && exchangeURL.Scheme != "https") {
+		return Exchange{}, fmt.Errorf("EXCHANGE_API_BASE_URL must be an absolute HTTP(S) URL")
 	}
-	if cfg.Timeout, err = durationEnv("QUOTE_PROVIDER_TIMEOUT"); err != nil {
-		return Provider{}, err
+	if cfg.Timeout, err = durationEnv("EXCHANGE_API_TIMEOUT"); err != nil {
+		return Exchange{}, err
 	}
 
 	return cfg, nil

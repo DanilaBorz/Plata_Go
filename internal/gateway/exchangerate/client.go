@@ -1,5 +1,5 @@
-// Package frankfurter implements the outbound Frankfurter API gateway.
-package frankfurter
+// Package exchangerate implements the ExchangeRate-API gateway.
+package exchangerate
 
 import (
 	"context"
@@ -38,7 +38,7 @@ func NewClient(baseURL string, timeout time.Duration) *Client {
 }
 
 func (c *Client) Fetch(ctx context.Context, pair domain.CurrencyPair) (domain.Quote, error) {
-	requestURL, err := url.JoinPath(c.baseURL, "rate", string(pair.Base), string(pair.Quote))
+	requestURL, err := url.JoinPath(c.baseURL, "latest", string(pair.Base))
 	if err != nil {
 		return domain.Quote{}, fmt.Errorf("build quote provider URL: %w", err)
 	}
@@ -64,25 +64,26 @@ func (c *Client) Fetch(ctx context.Context, pair domain.CurrencyPair) (domain.Qu
 	}
 
 	var payload struct {
-		Base  string  `json:"base"`
-		Quote string  `json:"quote"`
-		Rate  float64 `json:"rate"`
+		Result    string             `json:"result"`
+		ErrorType string             `json:"error-type"`
+		BaseCode  string             `json:"base_code"`
+		Rates     map[string]float64 `json:"rates"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(response.Body, maximumResponseSize))
 	if err := decoder.Decode(&payload); err != nil {
 		return domain.Quote{}, fmt.Errorf("decode quote provider response: %w", err)
 	}
 
-	if payload.Base != string(pair.Base) || payload.Quote != string(pair.Quote) {
-		return domain.Quote{}, fmt.Errorf(
-			"quote provider returned unexpected pair %s/%s",
-			payload.Base,
-			payload.Quote,
-		)
+	if payload.Result != "success" {
+		return domain.Quote{}, fmt.Errorf("exchange API returned result %q: %s", payload.Result, payload.ErrorType)
 	}
-	if payload.Rate <= 0 || math.IsNaN(payload.Rate) || math.IsInf(payload.Rate, 0) {
-		return domain.Quote{}, fmt.Errorf("quote provider returned invalid rate %v", payload.Rate)
+	if payload.BaseCode != string(pair.Base) {
+		return domain.Quote{}, fmt.Errorf("exchange API returned unexpected base currency %q", payload.BaseCode)
+	}
+	rate, ok := payload.Rates[string(pair.Quote)]
+	if !ok || rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return domain.Quote{}, fmt.Errorf("exchange API returned missing or invalid rate for %s", pair.Quote)
 	}
 
-	return domain.Quote{Price: payload.Rate}, nil
+	return domain.Quote{Price: rate}, nil
 }

@@ -2,7 +2,7 @@
 
 Асинхронный HTTP-сервис на Go для обновления валютных котировок. Клиент создаёт задачу, сервис сразу отвечает её идентификатором, а фоновый worker получает курс и сохраняет результат в PostgreSQL.
 
-Поддерживаемые валюты: `USD`, `EUR`, `MXN`. Источник цен — [Frankfurter API v2](https://frankfurter.dev/).
+Поддерживаемые валюты: `USD`, `EUR`, `MXN`. Источник цен — [ExchangeRate-API](https://www.exchangerate-api.com/) ([документация открытого API](https://www.exchangerate-api.com/docs/free)). Открытый endpoint не требует API-ключа, обновляется раз в сутки и ограничивает частоту запросов.
 
 ## Оглавление
 
@@ -18,7 +18,7 @@
 ## Как это работает
 
 ```text
-Клиент ──POST──► HTTP API ──► PostgreSQL queue ──► background worker ──► Frankfurter API
+Клиент ──POST──► HTTP API ──► PostgreSQL queue ──► background worker ──► ExchangeRate-API
                     │               │                    │
                     └── 202 + id ◄─┴── статус/цена ──────┘
 ```
@@ -166,7 +166,7 @@ curl -i \
 - HTTP handlers валидируют транспортные данные и формируют JSON-ответы.
 - Service layer валидирует доменные сущности и запускает сценарии работы с котировками.
 - Repository инкапсулирует PostgreSQL и очередь.
-- Gateway получает цены из Frankfurter API.
+- Gateway запрашивает таблицу курсов базовой валюты в ExchangeRate-API и выбирает из неё курс валюты котировки.
 - Workers запускаются вместе с приложением и корректно останавливаются при `SIGINT`/`SIGTERM`.
 
 ## Конфигурация
@@ -179,7 +179,8 @@ curl -i \
 | `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | Учётные данные и имя базы. |
 | `GOOSE_DBSTRING` | Строка подключения для миграций. |
 | `HTTP_PORT` | Порт HTTP-сервиса. |
-| `QUOTE_PROVIDER_BASE_URL` | Адрес внешнего API котировок. |
+| `EXCHANGE_API_BASE_URL` | Базовый адрес внешнего API котировок. |
+| `EXCHANGE_API_TIMEOUT` | Таймаут запроса к внешнему API. |
 | `WORKER_COUNT` | Число параллельных workers. |
 | `WORKER_LEASE_DURATION` | Как долго worker владеет задачей. |
 | `WORKER_MAX_ATTEMPTS` | Максимальное число попыток обновления. |
@@ -189,6 +190,7 @@ curl -i \
 ## Команды разработки
 
 ```bash
+make help          # показать доступные команды
 make up            # PostgreSQL, миграции и приложение
 make down          # остановить Docker Compose
 make down-vol      # остановить Compose и удалить volume БД
@@ -201,7 +203,12 @@ make cover         # текстовый отчёт покрытия
 make cover-html    # открыть HTML-отчёт покрытия
 make cover-clean   # удалить coverage.out
 make build         # собрать bin/quotes
+make clean         # удалить bin/quotes и файл покрытия
 ```
+
+Makefile использует Go toolchain, выбранный по `go.mod`. При настройке `GOTOOLCHAIN=auto` недостающая версия Go может быть скачана автоматически. При первом запуске `make lint` нужен `curl` и доступ к сети: совместимый `golangci-lint` скачивается в `.cache` и используется также в CI, не заменяя системный линтер.
+
+Для `make cover` и `make cover-html` нужны доступный Docker и C-компилятор: команда запускает интеграционные тесты с PostgreSQL и использует race detector. Для `make cover-html` также нужен браузер в окружении, где выполняется команда.
 
 ## Структура проекта
 
@@ -212,7 +219,7 @@ internal/domain               валютные пары, статусы и до�
 internal/service/quote        use cases и обработка очереди
 internal/handler              HTTP handlers, DTO и JSON-ответы
 internal/repository/quote     PostgreSQL repository и durable queue
-internal/gateway/frankfurter  HTTP-клиент провайдера цен
+internal/gateway/exchangerate HTTP-клиент провайдера цен
 internal/worker/quote         lifecycle фоновых workers
 internal/router               chi routes и middleware
 internal/server               настройка HTTP server

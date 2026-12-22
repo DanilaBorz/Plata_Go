@@ -9,7 +9,7 @@ import (
 
 	"github.com/DanilaBorz/Plata_Go/internal/app"
 	"github.com/DanilaBorz/Plata_Go/internal/config"
-	frankfurtergateway "github.com/DanilaBorz/Plata_Go/internal/gateway/frankfurter"
+	"github.com/DanilaBorz/Plata_Go/internal/gateway/exchangerate"
 	healthhandler "github.com/DanilaBorz/Plata_Go/internal/handler/health"
 	quotehandler "github.com/DanilaBorz/Plata_Go/internal/handler/quote"
 	quoterepository "github.com/DanilaBorz/Plata_Go/internal/repository/quote"
@@ -60,8 +60,8 @@ func run(logger logger.Logger) error {
 	httpRouter := router.NewRouter(quoteHandler, healthHandler, logger)
 	httpServer := server.New(cfg.HTTP, httpRouter)
 
-	quoteProvider := frankfurtergateway.NewClient(cfg.Provider.BaseURL, cfg.Provider.Timeout)
-	quoteProcessor := quoteservice.NewProcessor(quoteRepository, quoteProvider, cfg.Worker, logger)
+	exchangeClient := exchangerate.NewClient(cfg.Exchange.BaseURL, cfg.Exchange.Timeout)
+	quoteProcessor := quoteservice.NewProcessor(quoteRepository, exchangeClient, cfg.Worker, logger)
 	quoteWorker := quoteworker.New(quoteProcessor, cfg.Worker, logger)
 
 	application := app.New(httpServer, cfg.HTTP.ShutdownTimeout, logger, quoteWorker)
