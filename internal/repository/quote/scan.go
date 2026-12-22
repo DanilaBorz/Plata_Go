@@ -1,6 +1,11 @@
 package quote
 
-import "github.com/DanilaBorz/Plata_Go/internal/domain"
+import (
+	"fmt"
+
+	"github.com/DanilaBorz/Plata_Go/internal/domain"
+	"github.com/shopspring/decimal"
+)
 
 type rowScanner interface {
 	Scan(dest ...any) error
@@ -10,7 +15,7 @@ const returningFields = `
 	id::text,
 	pair,
 	status,
-	price,
+	price::text,
 	attempts,
 	created_at,
 	updated_at,
@@ -22,13 +27,14 @@ func scanQuoteUpdate(row rowScanner) (domain.QuoteUpdate, error) {
 		update domain.QuoteUpdate
 		pair   string
 		status string
+		price  *string
 	)
 
 	err := row.Scan(
 		&update.ID,
 		&pair,
 		&status,
-		&update.Price,
+		&price,
 		&update.Attempts,
 		&update.CreatedAt,
 		&update.UpdatedAt,
@@ -37,6 +43,13 @@ func scanQuoteUpdate(row rowScanner) (domain.QuoteUpdate, error) {
 	)
 	if err != nil {
 		return domain.QuoteUpdate{}, err
+	}
+	if price != nil {
+		parsedPrice, err := decimal.NewFromString(*price)
+		if err != nil {
+			return domain.QuoteUpdate{}, fmt.Errorf("parse quote price: %w", err)
+		}
+		update.Price = &parsedPrice
 	}
 
 	update.Status, err = domain.ParseUpdateStatus(status)

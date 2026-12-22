@@ -7,6 +7,7 @@ import (
 
 	"github.com/DanilaBorz/Plata_Go/internal/domain"
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 func (s *RepositorySuite) TestEnqueue() {
@@ -70,10 +71,12 @@ func (s *RepositorySuite) TestClaimCompleteAndFindLatest() {
 	firstClaimed := s.claimQuoteUpdate(ctx)
 	s.Equal(first.ID, firstClaimed.ID)
 
-	err := s.repository.Complete(ctx, firstClaimed.ID, uuid.NewString(), domain.Quote{Price: 19.77})
+	firstPrice := decimal.RequireFromString("123456789012.123456789012")
+	secondPrice := decimal.RequireFromString("21.75")
+	err := s.repository.Complete(ctx, firstClaimed.ID, uuid.NewString(), domain.Quote{Price: firstPrice})
 	s.ErrorIs(err, domain.ErrLeaseLost)
 
-	err = s.repository.Complete(ctx, firstClaimed.ID, firstClaimed.LeaseToken, domain.Quote{Price: 19.77})
+	err = s.repository.Complete(ctx, firstClaimed.ID, firstClaimed.LeaseToken, domain.Quote{Price: firstPrice})
 	s.Require().NoError(err)
 
 	time.Sleep(10 * time.Millisecond)
@@ -81,7 +84,7 @@ func (s *RepositorySuite) TestClaimCompleteAndFindLatest() {
 	secondClaimed := s.claimQuoteUpdate(ctx)
 	s.Equal(second.ID, secondClaimed.ID)
 
-	err = s.repository.Complete(ctx, secondClaimed.ID, secondClaimed.LeaseToken, domain.Quote{Price: 21.75})
+	err = s.repository.Complete(ctx, secondClaimed.ID, secondClaimed.LeaseToken, domain.Quote{Price: secondPrice})
 	s.Require().NoError(err)
 
 	completed, err := s.repository.FindByID(ctx, first.ID)
@@ -89,7 +92,7 @@ func (s *RepositorySuite) TestClaimCompleteAndFindLatest() {
 
 	s.Require().NotNil(completed.Price)
 	s.Equal(domain.StatusSucceeded, completed.Status)
-	s.InDelta(19.77, *completed.Price, 0.000001)
+	s.True(firstPrice.Equal(*completed.Price), "stored price = %s", completed.Price)
 	s.Empty(completed.LeaseToken)
 	s.Empty(completed.ErrorMessage)
 	s.False(completed.UpdatedAt.Before(firstClaimed.UpdatedAt))
@@ -99,7 +102,7 @@ func (s *RepositorySuite) TestClaimCompleteAndFindLatest() {
 
 	s.Require().NotNil(latest.Price)
 	s.Equal(second.ID, latest.ID)
-	s.InDelta(21.75, *latest.Price, 0.000001)
+	s.True(secondPrice.Equal(*latest.Price), "latest price = %s", latest.Price)
 }
 
 func (s *RepositorySuite) TestRetry() {

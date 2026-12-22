@@ -15,6 +15,7 @@ import (
 	quotehandler "github.com/DanilaBorz/Plata_Go/internal/handler/quote"
 	"github.com/DanilaBorz/Plata_Go/pkg/observability/logger"
 	"github.com/go-chi/chi/v5"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -160,7 +161,7 @@ func TestHandlerGetUpdate(t *testing.T) {
 
 	createdAt := time.Date(2026, time.August, 28, 10, 0, 0, 0, time.UTC)
 	updatedAt := time.Date(2026, time.August, 28, 10, 0, 1, 0, time.UTC)
-	price := 21.75
+	price := decimal.RequireFromString("21.75")
 	update := domain.QuoteUpdate{
 		ID:        "7e0f3931-9319-4c95-9ae8-029bf498264b",
 		Pair:      domain.CurrencyPair{Base: domain.EUR, Quote: domain.MXN},
@@ -241,7 +242,7 @@ func TestHandlerGetUpdate(t *testing.T) {
 				"update_id":  update.ID,
 				"pair":       "EUR/MXN",
 				"status":     "succeeded",
-				"price":      price,
+				"price":      21.75,
 				"created_at": createdAt.Format(time.RFC3339),
 				"updated_at": updatedAt.Format(time.RFC3339),
 			})
@@ -253,7 +254,7 @@ func TestHandlerGetLatest(t *testing.T) {
 	t.Parallel()
 
 	updatedAt := time.Date(2026, time.August, 28, 10, 0, 1, 0, time.UTC)
-	price := 21.75
+	price := decimal.RequireFromString("21.75")
 	update := domain.QuoteUpdate{
 		ID:        "7e0f3931-9319-4c95-9ae8-029bf498264b",
 		Pair:      domain.CurrencyPair{Base: domain.EUR, Quote: domain.MXN},
@@ -330,9 +331,43 @@ func TestHandlerGetLatest(t *testing.T) {
 			assertJSONFields(t, response.Body.Bytes(), map[string]any{
 				"update_id":  update.ID,
 				"pair":       "EUR/MXN",
-				"price":      price,
+				"price":      21.75,
 				"updated_at": updatedAt.Format(time.RFC3339),
 			})
+		})
+	}
+}
+
+func TestHandlerPreservesDecimalPriceInJSON(t *testing.T) {
+	t.Parallel()
+
+	price := decimal.RequireFromString("123456789012.123456789012")
+	update := domain.QuoteUpdate{
+		ID:     "7e0f3931-9319-4c95-9ae8-029bf498264b",
+		Pair:   domain.CurrencyPair{Base: domain.EUR, Quote: domain.MXN},
+		Status: domain.StatusSucceeded,
+		Price:  &price,
+	}
+
+	for _, endpoint := range []string{"update", "latest"} {
+		t.Run(endpoint, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			service := NewMockquoteService(ctrl)
+			handler := quotehandler.NewHandler(service, logger.NewNoop())
+			response := httptest.NewRecorder()
+			if endpoint == "update" {
+				service.EXPECT().GetUpdate(gomock.Any(), update.ID).Return(update, nil)
+				request := requestWithURLParam(httptest.NewRequest(http.MethodGet, "/", nil), "update_id", update.ID)
+				handler.GetUpdate(response, request)
+			} else {
+				service.EXPECT().GetLatest(gomock.Any(), "EUR/MXN").Return(update, nil)
+				handler.GetLatest(response, httptest.NewRequest(http.MethodGet, "/?pair=EUR/MXN", nil))
+			}
+
+			require.Equal(t, http.StatusOK, response.Code)
+			var body map[string]json.RawMessage
+			require.NoError(t, json.Unmarshal(response.Body.Bytes(), &body))
+			assert.Equal(t, "123456789012.123456789012", string(body["price"]))
 		})
 	}
 }

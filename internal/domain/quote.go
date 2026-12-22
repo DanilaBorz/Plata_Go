@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/shopspring/decimal"
 )
 
 type Currency string
@@ -102,7 +103,7 @@ type QuoteUpdate struct {
 	ID           string
 	Pair         CurrencyPair
 	Status       UpdateStatus
-	Price        *float64
+	Price        *decimal.Decimal
 	Attempts     int
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
@@ -111,5 +112,5 @@ type QuoteUpdate struct {
 }
 
 type Quote struct {
-	Price float64
+	Price decimal.Decimal
 }

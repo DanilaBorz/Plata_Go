@@ -96,7 +96,7 @@ func (r *Repository) Complete(
 	leaseToken string,
 	quote domain.Quote,
 ) error {
-	tag, err := r.storage.Exec(ctx, completeQuery, quote.Price, id, leaseToken)
+	tag, err := r.storage.Exec(ctx, completeQuery, quote.Price.String(), id, leaseToken)
 	if err != nil {
 		return fmt.Errorf("complete quote update: %w", err)
 	}

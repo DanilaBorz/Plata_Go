@@ -10,6 +10,7 @@ import (
 	"github.com/DanilaBorz/Plata_Go/internal/domain"
 	quoteservice "github.com/DanilaBorz/Plata_Go/internal/service/quote"
 	"github.com/DanilaBorz/Plata_Go/pkg/observability/logger"
+	"github.com/shopspring/decimal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -26,7 +27,7 @@ func TestProcessorProcessNext(t *testing.T) {
 		Attempts:   1,
 		LeaseToken: testLeaseValue(),
 	}
-	quote := domain.Quote{Price: 21.75}
+	quote := domain.Quote{Price: decimal.RequireFromString("21.75")}
 
 	tests := []struct {
 		name      string

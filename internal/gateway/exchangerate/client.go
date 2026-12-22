@@ -6,13 +6,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/DanilaBorz/Plata_Go/internal/domain"
+	"github.com/shopspring/decimal"
 )
 
 const maximumResponseSize = 1 << 20
@@ -64,10 +64,10 @@ func (c *Client) Fetch(ctx context.Context, pair domain.CurrencyPair) (domain.Qu
 	}
 
 	var payload struct {
-		Result    string             `json:"result"`
-		ErrorType string             `json:"error-type"`
-		BaseCode  string             `json:"base_code"`
-		Rates     map[string]float64 `json:"rates"`
+		Result    string                 `json:"result"`
+		ErrorType string                 `json:"error-type"`
+		BaseCode  string                 `json:"base_code"`
+		Rates     map[string]json.Number `json:"rates"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(response.Body, maximumResponseSize))
 	if err := decoder.Decode(&payload); err != nil {
@@ -80,9 +80,18 @@ func (c *Client) Fetch(ctx context.Context, pair domain.CurrencyPair) (domain.Qu
 	if payload.BaseCode != string(pair.Base) {
 		return domain.Quote{}, fmt.Errorf("exchange API returned unexpected base currency %q", payload.BaseCode)
 	}
-	rate, ok := payload.Rates[string(pair.Quote)]
-	if !ok || rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+	rawRate, ok := payload.Rates[string(pair.Quote)]
+	if !ok {
 		return domain.Quote{}, fmt.Errorf("exchange API returned missing or invalid rate for %s", pair.Quote)
+	}
+	rate, err := decimal.NewFromString(rawRate.String())
+	if err != nil || rate.Sign() <= 0 {
+		return domain.Quote{}, fmt.Errorf("exchange API returned invalid rate for %s", pair.Quote)
+	}
+	// Match PostgreSQL NUMERIC(24,12), which rounds to twelve decimal places.
+	rate = rate.Round(12)
+	if rate.Sign() <= 0 || rate.GreaterThanOrEqual(decimal.New(1, 12)) {
+		return domain.Quote{}, fmt.Errorf("exchange API returned rate outside supported precision for %s", pair.Quote)
 	}
 
 	return domain.Quote{Price: rate}, nil

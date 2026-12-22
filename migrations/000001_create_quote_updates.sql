@@ -5,7 +5,7 @@ CREATE TABLE quote_updates (
     pair TEXT NOT NULL,
     idempotency_key VARCHAR(128) NOT NULL UNIQUE,
     status TEXT NOT NULL DEFAULT 'queued',
-    price NUMERIC(24, 12),
+    price DECIMAL(24, 12),
     attempts SMALLINT NOT NULL DEFAULT 0,
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     lease_until TIMESTAMPTZ,
@@ -15,13 +15,13 @@ CREATE TABLE quote_updates (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE INDEX quote_updates_queued_idx
-    ON quote_updates (next_attempt_at, created_at)
-    WHERE status = 'queued';
-
 CREATE INDEX quote_updates_expired_lease_idx
     ON quote_updates (lease_until, created_at)
     WHERE status = 'processing';
+
+CREATE INDEX quote_updates_queued_idx
+    ON quote_updates (next_attempt_at, created_at)
+    WHERE status = 'queued';
 
 CREATE INDEX quote_updates_latest_quote_idx
     ON quote_updates (pair, updated_at DESC, created_at DESC)
