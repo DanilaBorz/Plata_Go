@@ -15,7 +15,9 @@ import (
 func NewRouter(quoteHandler *quotehandler.Handler, healthHandler *health.Handler, log logger.Logger) http.Handler {
 	router := chi.NewRouter()
 	router.Use(middleware.Recoverer, observability.GetLogMiddleware(log))
+	limiter := newClientRateLimiter(rateLimitMaxClients)
 	router.Route("/v1", func(router chi.Router) {
+		router.Use(limiter.middleware)
 		router.Post("/quote-updates", quoteHandler.RequestUpdate)
 		router.Get("/quote-updates/{update_id}", quoteHandler.GetUpdate)
 		router.Get("/quotes/latest", quoteHandler.GetLatest)

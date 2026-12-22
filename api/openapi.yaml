@@ -47,6 +47,10 @@ paths:
           $ref: '#/components/responses/Conflict'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '429':
+          $ref: '#/components/responses/RateLimitExceeded'
+        '503':
+          $ref: '#/components/responses/RateLimiterUnavailable'
   /v1/quote-updates/{update_id}:
     get:
       summary: Get a quote update by identifier
@@ -69,6 +73,10 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimitExceeded'
+        '503':
+          $ref: '#/components/responses/RateLimiterUnavailable'
   /v1/quotes/latest:
     get:
       summary: Get the latest successful quote for a pair
@@ -90,6 +98,10 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimitExceeded'
+        '503':
+          $ref: '#/components/responses/RateLimiterUnavailable'
   /ping:
     get:
       summary: Ping the service
@@ -195,6 +207,30 @@ components:
             $ref: '#/components/schemas/ErrorResponse'
     PayloadTooLarge:
       description: Request body is too large.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RateLimitExceeded:
+      description: Client request rate limit exceeded.
+      headers:
+        Retry-After:
+          description: Seconds until the next token is expected to be available.
+          schema:
+            type: integer
+            minimum: 1
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    RateLimiterUnavailable:
+      description: Rate limiter cannot track another client at the moment.
+      headers:
+        Retry-After:
+          description: Suggested wait in seconds before retrying.
+          schema:
+            type: integer
+            minimum: 1
       content:
         application/json:
           schema:
