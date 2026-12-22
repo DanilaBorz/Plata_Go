@@ -35,11 +35,11 @@ test: test-unit test-integ
 
 test-unit:
 	@printf 'Запуск unit-тестов с race detector...\n'
-	@go test -race $(shell go list ./internal/... | grep -v '/internal/repository')
+	@go test -race -count=1 $(shell go list ./internal/... | grep -v '/internal/repository')
 
 test-integ:
 	@printf 'Запуск интеграционных тестов PostgreSQL...\n'
-	@go test -timeout=3m ./internal/repository/...
+	@go test -count=1 -timeout=3m ./internal/repository/...
 
 cover:
 	@printf 'Запуск тестов и сбор покрытия...\n'
