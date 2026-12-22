@@ -13,6 +13,7 @@
 - [Детали реализации](#детали-реализации)
 - [Конфигурация](#конфигурация)
 - [Команды разработки](#команды-разработки)
+- [Проверки и покрытие](#проверки-и-покрытие)
 - [Структура проекта](#структура-проекта)
 
 ## Как это работает
@@ -32,15 +33,16 @@
 
 ## Быстрый старт
 
-Требуются Docker Compose, Go 1.26+ и Goose CLI.
+Требуются Go, Docker с работающим Docker Compose, GNU Make и Goose CLI. Проекту нужен Go 1.26.0 или новее. Если установлен более старый Go с поддержкой `GOTOOLCHAIN=auto`, он может автоматически скачать нужный toolchain из `go.mod`.
 
 ```bash
 cp .env.example .env
 go install github.com/pressly/goose/v3/cmd/goose@v3.30.2
+export PATH="$(go env GOPATH)/bin:$PATH"
 make up
 ```
 
-`make up` поднимает PostgreSQL, применяет миграции и запускает сервис. После старта проверьте его:
+Команда `export` добавляет установленный `goose` в `PATH` текущего терминала. `make up` поднимает PostgreSQL, применяет миграции и запускает сервис. После старта проверьте его в другом терминале:
 
 ```bash
 curl http://localhost:8080/ping
@@ -72,7 +74,7 @@ curl -i \
   -d '{"pair":"EUR/MXN"}'
 ```
 
-Ожидаемый ответ — `202 Accepted`. Скопируйте поле `update_id` из тела ответа:
+Ожидаемый ответ — `202 Accepted`. Для каждого нового обновления используйте новый ключ: повтор уже использованного ключа вернёт существующую задачу и не запросит курс заново. Скопируйте поле `update_id` из тела ответа:
 
 ```json
 {
@@ -86,10 +88,11 @@ curl -i \
 
 ### Узнать результат задачи
 
-Подставьте полученный идентификатор вместо `<update_id>`. Сразу после создания статус может быть `queued` или `processing`; после успешной обработки появится `price` и статус `succeeded`.
+Подставьте полученный идентификатор вместо примера в первой строке. Сразу после создания статус может быть `queued` или `processing`; после успешной обработки появится `price` и статус `succeeded`.
 
 ```bash
-curl http://localhost:8080/v1/quote-updates/<update_id>
+UPDATE_ID='7e0f3931-9319-4c95-9ae8-029bf498264b'
+curl "http://localhost:8080/v1/quote-updates/$UPDATE_ID"
 ```
 
 ### Получить последнюю цену
@@ -171,7 +174,7 @@ curl -i \
 
 ## Конфигурация
 
-Скопируйте `.env.example` в `.env`; сам `.env` исключён из Git и Docker build context. Для контейнера приложения Compose переопределяет `POSTGRES_HOST=postgres`, а для Goose с хоста в `.env` используется `localhost`.
+Скопируйте `.env.example` в `.env`; сам `.env` исключён из Git и Docker build context. Для контейнера приложения Compose переопределяет `POSTGRES_HOST=postgres`, а для Goose с хоста в `.env` используется `localhost`. Если `.env` сохранился от прежней версии проекта, замените старые `QUOTE_PROVIDER_BASE_URL` и `QUOTE_PROVIDER_TIMEOUT` на `EXCHANGE_API_BASE_URL` и `EXCHANGE_API_TIMEOUT` из примера.
 
 | Переменная | Описание |
 | --- | --- |
@@ -208,7 +211,27 @@ make clean         # удалить bin/quotes и файл покрытия
 
 Makefile использует Go toolchain, выбранный по `go.mod`. При настройке `GOTOOLCHAIN=auto` недостающая версия Go может быть скачана автоматически. При первом запуске `make lint` нужен `curl` и доступ к сети: совместимый `golangci-lint` скачивается в `.cache` и используется также в CI, не заменяя системный линтер.
 
-Для `make cover` и `make cover-html` нужны доступный Docker и C-компилятор: команда запускает интеграционные тесты с PostgreSQL и использует race detector. Для `make cover-html` также нужен браузер в окружении, где выполняется команда.
+`make clean` удаляет `bin/quotes` и файл покрытия (`coverage.out` по умолчанию или значение `COVER_PROFILE`). Контейнеры, тома PostgreSQL и кэш инструментов при этом сохраняются. Для остановки окружения используйте `make down`; **`make down-vol` также удаляет том базы данных**.
+
+## Проверки и покрытие
+
+```bash
+make lint        # закреплённый golangci-lint v2.13.1
+make test-unit   # unit-тесты с race detector
+make test-integ  # интеграционные тесты с временным PostgreSQL
+make cover       # все тесты и текстовый отчёт покрытия
+make cover-html  # собрать покрытие и открыть HTML-отчёт
+```
+
+Для интеграционных тестов, `make cover` и `make cover-html` нужен доступный Docker: Testcontainers запускает временный PostgreSQL. Для race detector также необходим C-компилятор. При первом запуске Docker и Go могут скачать необходимые образы и зависимости. Для `make cover-html` нужен браузер в окружении, где выполняется команда.
+
+Если браузер в терминальном окружении недоступен, можно сохранить отчёт в файл после `make cover`:
+
+```bash
+go tool cover -html=coverage.out -o coverage.html
+```
+
+`coverage.html`, созданный этой командой, удаляется вручную; `make clean` очищает только бинарник и файл профиля. В GitHub Actions запускаются `make lint`, unit- и интеграционные тесты, а также сборка приложения.
 
 ## Структура проекта
 
