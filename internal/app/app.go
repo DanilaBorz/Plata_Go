@@ -16,8 +16,14 @@ type workerRunner interface {
 	Run(ctx context.Context)
 }
 
+type httpServer interface {
+	ListenAndServe() error
+	Shutdown(ctx context.Context) error
+}
+
 type App struct {
-	server          *http.Server
+	server          httpServer
+	serverAddr      string
 	shutdownTimeout time.Duration
 	logger          logger.Logger
 	workers         []workerRunner
@@ -29,12 +35,16 @@ func New(
 	logger logger.Logger,
 	workers ...workerRunner,
 ) *App {
-	return &App{
-		server:          server,
+	application := &App{
 		shutdownTimeout: shutdownTimeout,
 		logger:          logger,
 		workers:         workers,
 	}
+	if server != nil {
+		application.server = server
+		application.serverAddr = server.Addr
+	}
+	return application
 }
 
 func (a *App) Run(ctx context.Context) error {
@@ -42,7 +52,8 @@ func (a *App) Run(ctx context.Context) error {
 		return errors.New("HTTP server is not initialized")
 	}
 
-	workerContext, stopWorkers := context.WithCancel(ctx)
+	workerContext, stopWorkers := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopWorkers()
 	var wg sync.WaitGroup
 	wg.Add(len(a.workers))
 	for _, backgroundWorker := range a.workers {
@@ -54,7 +65,7 @@ func (a *App) Run(ctx context.Context) error {
 
 	serverError := make(chan error, 1)
 	go func() {
-		a.logger.Info("HTTP server started", "address", a.server.Addr)
+		a.logger.Info("HTTP server started", "address", a.serverAddr)
 		serverError <- a.server.ListenAndServe()
 	}()
 
@@ -67,7 +78,6 @@ func (a *App) Run(ctx context.Context) error {
 		}
 	}
 
-	stopWorkers()
 	shutdownContext, cancelShutdown := context.WithTimeout(context.Background(), a.shutdownTimeout)
 	defer cancelShutdown()
 
@@ -75,6 +85,7 @@ func (a *App) Run(ctx context.Context) error {
 		runError = fmt.Errorf("shut down HTTP server: %w", err)
 	}
 
+	stopWorkers()
 	workerDone := make(chan struct{})
 	go func() {
 		wg.Wait()
